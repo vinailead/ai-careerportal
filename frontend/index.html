@@ -926,11 +926,11 @@
             <div class="job-card-badges">
               <span class="badge badge-track">${escapeHtml(j.track)}</span>
               <span class="badge ${isRemote ? 'badge-remote' : ''}">${escapeHtml(j.location_bucket)} (${escapeHtml(j.work_mode)})</span>
-              <span class="badge">${escapeHtml(j.salary_estimate || '')}</span>
+              <span class="badge">${escapeHtml(j.salary_estimate || 'Salary not listed')}</span>
               <span class="badge badge-status-${escapeHtml(j.app_status || 'Tailored')}">${escapeHtml(j.app_status || 'Tailored')}</span>
             </div>
             <footer>
-              <span>Posted: ${escapeHtml(j.posted_date)} · Exp: ${escapeHtml(j.experience_range || '12+ yrs')}</span>
+              <span>Posted: ${escapeHtml(j.posted_date || 'Not listed')} · Exp: ${escapeHtml(j.experience_range || 'Not listed')}</span>
               <span style="color: var(--md-sys-color-primary); font-weight: 600;">CV Tailored ✓</span>
             </footer>
           </article>
@@ -1350,7 +1350,9 @@
       const statusEl = document.getElementById('liveSearchStatus');
       statusEl.textContent = `Searching active openings for "${kw}" in ${loc} (filtering out Director roles)...`;
       try {
-        const res = await fetch(`/api/jobs/live-search?q=${encodeURIComponent(kw)}&location=${encodeURIComponent(loc)}&track=${encodeURIComponent(tr)}`).then(r => r.json());
+        const response = await fetch(`/api/jobs/live-search?q=${encodeURIComponent(kw)}&location=${encodeURIComponent(loc)}&track=${encodeURIComponent(tr)}`);
+        if (!response.ok) throw new Error('Search unavailable');
+        const res = await response.json();
         const jobsRes = await fetch('/api/jobs').then(r => r.json());
         allJobs = jobsRes.jobs || [];
         statusEl.textContent = `Found ${res.discovered_count} roles (${res.newly_added} new roles added & tailored)!`;
@@ -1358,7 +1360,7 @@
         renderInspector();
         setTimeout(() => liveDialog.close(), 1100);
       } catch (err) {
-        statusEl.textContent = 'Live discovery completed.';
+        statusEl.textContent = 'Job search unavailable. Please try again later.';
       }
     });
 
