@@ -6,6 +6,7 @@ Strictly filters for:
   - Seniority Exclusion: Strictly excludes Director / VP titles per user requirement.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -1008,6 +1009,24 @@ def get_all_enriched_jobs() -> List[Dict[str, Any]]:
     return enriched
 
 
+class DiscoveryUnavailable(RuntimeError):
+    """The provider could not return a reliable job list."""
+
+
+def _observed_location(raw: str, requested: str) -> str | None:
+    if requested == "Global Remote":
+        # f_WT=2 requests remote postings. Require evidence of eligibility.
+        if re.search(r"\b(india|worldwide|global|anywhere)\b", raw, re.I):
+            return requested
+        return None
+    for city in ("Chennai", "Hyderabad", "Bengaluru", "Bangalore"):
+        if re.search(rf"\b{city}\b", raw, re.I):
+            bucket = "Bengaluru" if city == "Bangalore" else city
+            if requested in ("All", bucket, city):
+                return bucket
+    return None
+
+
 def discover_live_jobs(keyword: str, location_bucket: str, track: str) -> List[Dict[str, Any]]:
     """
     Live job fetcher from LinkedIn Guest Jobs API that enforces:
@@ -1033,8 +1052,14 @@ def discover_live_jobs(keyword: str, location_bucket: str, track: str) -> List[D
     try:
         with httpx.Client(headers=headers, follow_redirects=True, timeout=10.0) as client:
             r = client.get("https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search", params=params)
-            if r.status_code == 200:
+            if r.status_code == 204:
+                return []
+            if r.status_code != 200:
+                raise DiscoveryUnavailable("Job provider unavailable")
+            if r.text.strip():
                 soup = BeautifulSoup(r.text, "html.parser")
+                if not soup.select_one("li") and not soup.select_one(".no-results"):
+                    raise DiscoveryUnavailable("Unexpected provider response")
                 for c in soup.select("li")[:8]:
                     t_el = c.select_one(".base-search-card__title")
                     comp_el = c.select_one(".base-search-card__subtitle")
@@ -1048,22 +1073,27 @@ def discover_live_jobs(keyword: str, location_bucket: str, track: str) -> List[D
                     if re.search(r"\b(director|vp|vice president|intern|junior|trainee|fresher)\b", title, re.I):
                         continue
                     comp = comp_el.get_text(strip=True)
-                    raw_loc = loc_el.get_text(strip=True) if loc_el else loc_query
+                    raw_loc = loc_el.get_text(strip=True) if loc_el else ""
+                    bucket = _observed_location(raw_loc, location_bucket)
+                    if not bucket:
+                        continue
                     href = a_el.get("href", "").split("?")[0]
+                    if not href:
+                        continue
                     m = re.search(r"-(\d+)$", href)
-                    jid = m.group(1) if m else str(abs(hash(href)))[:10]
+                    jid = m.group(1) if m else "live-" + hashlib.sha256(href.encode()).hexdigest()[:20]
 
                     job_obj = {
                         "id": jid,
                         "title": title,
                         "company": comp,
-                        "location_bucket": location_bucket if location_bucket != "All" else "Bengaluru",
+                        "location_bucket": bucket,
                         "raw_location": raw_loc,
                         "work_mode": "Global Remote" if location_bucket == "Global Remote" else "Hybrid / On-site",
                         "track": track if track != "All" else "AI Strategy",
-                        "posted_date": time_el.get("datetime", "2026-10-29") if time_el else "2026-10-29",
-                        "salary_estimate": "Competitive Enterprise Package",
-                        "experience_range": "10–15 yrs",
+                        "posted_date": time_el.get("datetime") if time_el else None,
+                        "salary_estimate": None,
+                        "experience_range": None,
                         "url": href,
                         "apply_portal": "LinkedIn Live Verified",
                         "jd_keywords": VINOTH_SKILLS_TAXONOMY.get(track, VINOTH_SKILLS_TAXONOMY["AI Strategy"])[:8],
@@ -1081,6 +1111,6 @@ def discover_live_jobs(keyword: str, location_bucket: str, track: str) -> List[D
                     job_obj["match_details"] = match_info
                     job_obj["tailored_cv"] = tailor_cv_for_job(job_obj)
                     discovered.append(job_obj)
-    except Exception:
-        pass
+    except httpx.HTTPError as exc:
+        raise DiscoveryUnavailable("Job provider unavailable") from exc
     return discovered

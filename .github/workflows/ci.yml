@@ -1,4 +1,4 @@
-name: CI — Lint, Test & CV Render Verification
+name: CI — Test & CV Render Verification
 
 on:
   push:
@@ -30,4 +30,4 @@ jobs:
 
       - name: Run Pytest verification suite
         run: |
-          pytest -v
+          python -m pytest -v

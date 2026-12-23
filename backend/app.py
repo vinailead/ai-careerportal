@@ -25,6 +25,7 @@ from backend.cv_data import MASTER_VARIATIONS, get_master_cv, tailor_cv_for_job
 from backend.cv_renderer import render_cv_pdf, render_cv_docx
 from backend.jobs_engine import (
     get_all_enriched_jobs,
+    DiscoveryUnavailable,
     discover_live_jobs,
     score_job_against_profile,
     VINOTH_SKILLS_TAXONOMY,
@@ -116,7 +117,10 @@ def live_search(
     location: str = Query("Chennai", description="Chennai | Bengaluru | Hyderabad | Global Remote"),
     track: str = Query("Agentic AI", description="AI Strategy | AI Builder | Analytics | Gen AI Leader | Agentic AI"),
 ):
-    discovered = discover_live_jobs(q, location, track)
+    try:
+        discovered = discover_live_jobs(q, location, track)
+    except DiscoveryUnavailable as exc:
+        raise HTTPException(status_code=502, detail="Job provider unavailable. Please retry later.") from exc
     added = 0
     for j in discovered:
         if j["id"] not in JOBS_STORE:
